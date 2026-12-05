@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Literal
@@ -71,6 +72,15 @@ def _insert_key(conn, user_id: str, operation: str, key: str, body_hash: str) ->
 
 def _claim_idempotency(conn, user_id: str, operation: str, key: str, body_hash: str):
     """Return None for a new key, or the saved record for a replay."""
+    # The row for a new key is invisible until commit. Use a transaction lock
+    # to answer concurrent requests immediately without splitting the write.
+    lock_key = json.dumps([user_id, operation, key], ensure_ascii=False)
+    locked = conn.execute(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS acquired",
+        (lock_key,),
+    ).fetchone()
+    if not locked["acquired"]:
+        raise Problem(409, "Conflict", "Idempotency key is being processed", code="key_in_use")
     for attempt in range(2):
         try:
             _insert_key(conn, user_id, operation, key, body_hash)
@@ -167,6 +177,7 @@ def create_ride(
             """
             SELECT id, version FROM drivers
             WHERE district = %s AND status = 'online'
+              AND NOT EXISTS (SELECT 1 FROM rides WHERE driver_id=drivers.id AND status IN ('assigned', 'riding'))
             ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
             """,
             (body.district,),
@@ -384,39 +395,51 @@ def accept_ride(
     ride_id: str,
     user: User = Depends(staff_user),
 ):
-    now = datetime.now(timezone.utc)
+    return _accept_ride(ride_id)
+
+
+def _accept_ride(ride_id: str, *, expired_only: bool = False):
     no_replacement = False
     with transaction() as conn:
         ride = conn.execute(
             "SELECT * FROM rides WHERE id = %s FOR UPDATE", (ride_id,)
         ).fetchone()
         if ride is None:
+            if expired_only:
+                return
             raise Problem(404, "Not Found", "Ride not found", code="ride_not_found")
-        if ride["status"] != "assigned":
+        now = datetime.now(timezone.utc)
+        expired = ride["status"] == "assigned" and ride["accept_deadline"] and now >= ride["accept_deadline"]
+        waiting = ride["status"] == "requested" and expired_only
+        if expired_only and not expired and not waiting:
+            return
+        if not expired_only and ride["status"] != "assigned":
             raise Problem(409, "Conflict", "Ride is not assigned", code="bad_state")
 
-        old_driver = conn.execute(
-            "SELECT * FROM drivers WHERE id = %s FOR UPDATE", (ride["driver_id"],)
-        ).fetchone()
-        if ride["accept_deadline"] and now >= ride["accept_deadline"]:
+        if expired or waiting:
+            conn.execute("SELECT id FROM drivers WHERE id=%s FOR UPDATE", (ride["driver_id"],))
             next_driver = conn.execute(
                 """
                 SELECT id, version FROM drivers
-                WHERE district = %s AND status = 'online' AND id <> %s
+                WHERE district = %s AND status = 'online' AND id IS DISTINCT FROM %s
+                  AND NOT EXISTS (SELECT 1 FROM rides WHERE driver_id=drivers.id AND status IN ('assigned', 'riding'))
                 ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
                 """,
-                (ride["district"], ride["driver_id"]),
+                (ride["district"], ride["driver_id"] or ride["previous_driver_id"]),
             ).fetchone()
-            if old_driver:
+            if ride["driver_id"]:
                 conn.execute(
                     "UPDATE drivers SET status='online', version=version+1 WHERE id=%s",
-                    (old_driver["id"],),
+                    (ride["driver_id"],),
                 )
             if next_driver is None:
+                if waiting:
+                    return
                 # The expired driver is released; the error is reported after commit.
                 conn.execute(
                     """
-                    UPDATE rides SET status='requested', driver_id=NULL, version=version+1
+                    UPDATE rides SET status='requested', previous_driver_id=driver_id, driver_id=NULL,
+                        accept_deadline=NULL, version=version+1
                     WHERE id=%s
                     """,
                     (ride_id,),
@@ -430,7 +453,8 @@ def accept_ride(
                 new_deadline = accept_deadline(now)
                 conn.execute(
                     """
-                    UPDATE rides SET driver_id=%s, accept_deadline=%s, version=version+1
+                    UPDATE rides SET status='assigned', driver_id=%s, previous_driver_id=NULL,
+                        accept_deadline=%s, version=version+1
                     WHERE id=%s
                     """,
                     (next_driver["id"], new_deadline, ride_id),
@@ -460,17 +484,6 @@ def accept_ride(
                 """,
                 (now, ride_id),
             )
-            insert_outbox(
-                conn, event_id=uuid_str(), channel="domain-events",
-                event_type="car.position", aggregate_type="ride", aggregate_id=ride_id,
-                version=ride["version"] + 1,
-                payload={
-                    "ride_id": ride_id, "driver_id": ride["driver_id"],
-                    "lat": float(old_driver["lat"]) if old_driver else None,
-                    "lon": float(old_driver["lon"]) if old_driver else None,
-                    "schema_version": 1,
-                },
-            )
             insert_notification(
                 conn, event_id=uuid_str(), user_id=ride["user_id"],
                 event_type="ride.riding", payload={"ride_id": ride_id, "message": "Поїздку почато"},
@@ -480,7 +493,30 @@ def accept_ride(
                 "version": ride["version"] + 1, "reassigned": False,
             }
 
-    raise Problem(409, "Conflict", "Deadline passed, no replacement driver", code="no_driver")
+    if not expired_only:
+        raise Problem(409, "Conflict", "Deadline passed, no replacement driver", code="no_driver")
+
+
+def reassign_expired_rides() -> None:
+    with connection() as conn:
+        expired = conn.execute(
+            """
+            SELECT r.id FROM rides r
+            WHERE (r.status='assigned' AND r.accept_deadline <= now())
+               OR (r.status='requested' AND EXISTS (
+                    SELECT 1 FROM drivers d
+                    WHERE d.district=r.district AND d.status='online'
+                      AND d.id IS DISTINCT FROM r.previous_driver_id
+                      AND NOT EXISTS (
+                          SELECT 1 FROM rides active
+                          WHERE active.driver_id=d.id AND active.status IN ('assigned', 'riding')
+                      )
+               ))
+            ORDER BY r.accept_deadline NULLS LAST, r.created_at, r.id LIMIT 50
+            """
+        ).fetchall()
+    for ride in expired:
+        _accept_ride(ride["id"], expired_only=True)
 
 
 @router.post("/{ride_id}/finish", summary="Dispatcher: finish a ride with the night tariff rule")
