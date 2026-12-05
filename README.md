@@ -119,6 +119,7 @@ outbox `payment.requested` → publisher → worker → `POST /sim/charge` з `k
 | `scripts/rolling.py`, `scripts/provider_down.py` | відтворювані досліди О6.4 й О4.3 |
 | `checks.yaml`, `docs/CHECKS.md` | метадані й інструкції для зовнішньої перевірки |
 | `docs/compat-table.md`, `docs/client-v1.json`, `docs/ENVIRONMENT.md` | сумісність версій, збережені запити, середовище |
+| `docs/RESULTS.md` | короткий знімок результатів останньої перевірки |
 | `nginx/nginx.conf` | least_conn, проксі WebSocket і симулятора |
 | `openapi.yaml` | контракт OpenAPI 3.1 з прикладами та `x-course` |
 | `docker-compose.yml`, `Dockerfile`, `.env.example` | запуск усієї системи однією командою |
