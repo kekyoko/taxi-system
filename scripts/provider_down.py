@@ -30,7 +30,7 @@ def call(method: str, path: str, token: str, **kwargs) -> requests.Response:
 def main() -> int:
     passenger, dispatcher = login("passenger1"), login("dispatcher")
     for driver in call("GET", "/v1/drivers", dispatcher).json()["items"]:
-        if driver["district"] == "central" and driver["status"] != "online":
+        if driver["district"] == "central" and driver["status"] == "offline":
             call("POST", f"/v1/drivers/{driver['id']}/online", dispatcher)
 
     ride = call(
