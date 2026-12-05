@@ -121,6 +121,7 @@ outbox `payment.requested` → publisher → worker → `POST /sim/charge` з `k
 | `docs/compat-table.md`, `docs/client-v1.json`, `docs/ENVIRONMENT.md` | сумісність версій, збережені запити, середовище |
 | `docs/RESULTS.md` | короткий знімок результатів останньої перевірки |
 | `docs/ARCHITECTURE.md` | компоненти, потоки даних і межі гарантій |
+| `docs/EVENTS.md` | потоки Redis, поля подій, типи й гарантії доставки |
 | `docs/RUNBOOK.md` | запуск, діагностика й типові проблеми |
 | `nginx/nginx.conf` | least_conn, проксі WebSocket і симулятора |
 | `openapi.yaml` | контракт OpenAPI 3.1 з прикладами та `x-course` |
