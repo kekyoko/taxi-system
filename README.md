@@ -156,6 +156,7 @@ python -m pytest tests -q
 ```
 
 Метадані для зовнішнього засобу перевірки — `checks.yaml` і [docs/CHECKS.md](docs/CHECKS.md).
+Зведена матриця команд і очікуваних результатів — [docs/TESTING.md](docs/TESTING.md).
 
 Браузерний клієнт: <http://localhost:8080/web/>. Для перевірки CORS з іншого origin:
 
