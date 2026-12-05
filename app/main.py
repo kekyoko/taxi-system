@@ -29,6 +29,7 @@ from .errors import (
     problem_response,
     validation_handler,
 )
+from .positions import publish_positions
 from .routes import admin, auth, rides, service
 
 logger = logging.getLogger("taxi.app")
@@ -51,28 +52,49 @@ async def _cleanup_loop() -> None:
             logger.warning(json.dumps({"event": "idempotency.cleanup_error", "error": str(error)}))
 
 
+async def _ride_maintenance(action, interval: int) -> None:
+    while True:
+        try:
+            await asyncio.to_thread(action)
+        except Exception as error:
+            logger.warning(json.dumps({"event": "ride.maintenance_error", "task": action.__name__, "error": str(error)}))
+        await asyncio.sleep(interval)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.shutting_down = False
     previous: dict[int, object] = {}
+    loop = asyncio.get_running_loop()
 
     def _drain(signum: int, frame: object) -> None:
-        # Flip readiness at signal time, before uvicorn stops accepting work.
+        already_draining = app.state.shutting_down
         app.state.shutting_down = True
         handler = previous.get(signum)
         if callable(handler):
-            handler(signum, frame)
+            if already_draining:
+                handler(signum, frame)
+            else:
+                # Give the load balancer a short window to see 503. The HTTP
+                # middleware rejects new work while existing requests finish.
+                loop.call_soon_threadsafe(loop.call_later, 1, handler, signum, frame)
 
     for sig in (signal.SIGTERM, signal.SIGINT):
         previous[sig] = signal.getsignal(sig)
         signal.signal(sig, _drain)
-    cleanup_task = asyncio.create_task(_cleanup_loop())
+    tasks = (
+        asyncio.create_task(_cleanup_loop()),
+        asyncio.create_task(_ride_maintenance(rides.reassign_expired_rides, 1)),
+        asyncio.create_task(_ride_maintenance(publish_positions, 2)),
+    )
     logger.info(json.dumps({"event": "startup", "instance": settings.instance}))
     try:
         yield
     finally:
         app.state.shutting_down = True
-        cleanup_task.cancel()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         for sig, handler in previous.items():
             signal.signal(sig, handler)  # type: ignore[arg-type]
         logger.info(json.dumps({"event": "shutdown", "instance": settings.instance}))
@@ -108,7 +130,13 @@ async def request_context(request: Request, call_next):
     status = 500
     response = None
     try:
-        response = await call_next(request)
+        if getattr(request.app.state, "shutting_down", False) and request.url.path.startswith("/v1/"):
+            response = problem_response(
+                503, "Service Unavailable", "Draining", code="shutting_down",
+                headers={"Retry-After": "2"},
+            )
+        else:
+            response = await call_next(request)
         status = response.status_code
         return response
     finally:

@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import requests
-from websocket import create_connection
+from websocket import WebSocketTimeoutException, create_connection
 
 API = os.environ.get("API_URL", "http://localhost:8080")
 WS = os.environ.get("WS_URL", API.replace("http://", "ws://").replace("https://", "wss://"))
@@ -58,9 +58,10 @@ def call(method: str, path: str, *, token: str | None = None, **kwargs) -> tuple
     if token:
         headers["Authorization"] = f"Bearer {token}"
     headers.setdefault("Content-Type", "application/json")
+    timeout = kwargs.pop("timeout", float(os.environ.get("CLIENT_TIMEOUT", "30")))
     try:
         response = requests.request(
-            method, API + path, headers=headers, timeout=float(os.environ.get("CLIENT_TIMEOUT", "30")), **kwargs
+            method, API + path, headers=headers, timeout=timeout, **kwargs
         )
     except requests.RequestException as error:
         print(f"НЕВІДОМИЙ РЕЗУЛЬТАТ: {error}")
@@ -105,20 +106,29 @@ def ride(args) -> None:
         payload["tariff"] = args.tariff
     deadline = time.monotonic() + 30
     for attempt in range(1, args.attempts + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        timeout = min(float(os.environ.get("CLIENT_TIMEOUT", "30")), remaining / 2)
         status, body, headers = call(
             "POST", "/v1/rides", json=payload,
             headers={"Idempotency-Key": key},
+            timeout=timeout,
         )
         if status in (201, 200):
             print(json.dumps(body, ensure_ascii=False, indent=2))
             print("Location:", headers.get("Location", ""))
             return
-        transient = status in (429, 503, 0) or (
+        transient = status in (0, 429, 500, 502, 503, 504) or (
             status == 409 and body.get("code") == "key_in_use"
         )
-        if transient and attempt < args.attempts and time.monotonic() < deadline:
+        if not transient:
+            return  # call() already displayed the definitive Problem Details.
+        if attempt < args.attempts:
             pause = max(retry_after(headers, 1), min(0.5 * 2 ** attempt, 8))
             pause *= 1 + random.random() * 0.25  # jitter avoids a retry storm
+            if time.monotonic() + pause >= deadline:
+                break
             print(f"Повтор {attempt}/{args.attempts} через {pause:.2f} с, той самий ключ {key}")
             time.sleep(pause)
             continue
@@ -236,74 +246,78 @@ def concurrency(args) -> None:
         "conflicts_409": codes.count(409),
         "other": {code: codes.count(code) for code in set(codes) if code not in (201, 409)},
     }, indent=2))
-    print("Перевірте інваріант: POST /v1/drivers (роль staff) — busy == кількість вільних водіїв району.")
+    print("Перевірте інваріант: GET /v1/drivers (роль staff) — кількість busy дорівнює кількості призначених водіїв.")
 
 
-def _apply(notification: dict, applied: set[str]) -> int:
+def _apply(notification: dict, applied: set[str]) -> None:
     notification_id = notification.get("id", "")
     if not notification_id or notification_id in applied:
-        return 0
+        return
     applied.add(notification_id)
     print(f"[{notification.get('type')}] {notification.get('payload', {})}")
-    return int(notification.get("seq") or 0)
+
+
+def catch_up(last_seq: int, applied: set[str], head: int) -> int:
+    while last_seq < head:
+        status, page, _ = call("GET", f"/v1/me/notifications?after={last_seq}&limit=50")
+        if status != 200:
+            break
+        rows = [row for row in page.get("items", []) if last_seq < int(row["seq"]) <= head]
+        if not rows:
+            break
+        for row in rows:
+            _apply(row, applied)
+            last_seq = int(row["seq"])
+    return last_seq
 
 
 def watch(args) -> None:
-    status, ticket_body, _ = call("POST", "/v1/ws-tickets")
-    if status != 201:
-        return
-    ticket = ticket_body["ticket"]
     applied: set[str] = set()
     last_seq = 0
     deadline = time.monotonic() + args.seconds
     while time.monotonic() < deadline:
+        status, ticket_body, _ = call("POST", "/v1/ws-tickets")
+        if status != 201:
+            if status in (401, 403):
+                break
+            time.sleep(1)
+            continue
         try:
             socket = create_connection(
-                f"{WS}/v1/ws?ticket={ticket}", origin=ORIGIN, timeout=5
+                f"{WS}/v1/ws?ticket={ticket_body['ticket']}", origin=ORIGIN, timeout=5
             )
         except Exception as error:
             print(f"Не вдалося підключитися: {error}")
             time.sleep(1)
             continue
-        # Subscribe first, then read head + history, then apply buffered messages.
-        buffered = []
         try:
             hello = json.loads(socket.recv())
-            if hello.get("type") == "connected":
-                print("Підписку встановлено")
+            if hello.get("type") != "connected":
+                continue
+            print("Підписку встановлено")
+            # Messages arriving during history fetch stay in the socket buffer.
             status, head_body, _ = call("GET", "/v1/me/notifications/head")
-            head = int(head_body.get("head", 0)) if status == 200 else last_seq
-            after = last_seq
-            while after < head:
-                status, page, _ = call("GET", f"/v1/me/notifications?after={after}&limit=50")
-                items = page.get("items", []) if status == 200 else []
-                if not items:
-                    break
-                for item in items:
-                    last_seq = max(last_seq, _apply(item, applied))
-                    after = int(item.get("seq", after))
-                if not page.get("next_cursor"):
-                    break
+            if status == 200:
+                last_seq = catch_up(last_seq, applied, int(head_body["head"]))
             socket.settimeout(2)
             while time.monotonic() < deadline:
                 try:
                     raw = socket.recv()
-                except Exception:
-                    break
+                except WebSocketTimeoutException:
+                    continue
                 if not raw:
                     break
                 message = json.loads(raw)
                 if message.get("type") == "heartbeat":
+                    status, head_body, _ = call("GET", "/v1/me/notifications/head")
+                    if status == 200:
+                        last_seq = catch_up(last_seq, applied, int(head_body["head"]))
                     continue
-                # WS carries the same monotonic seq as the feed; a gap left by
-                # a broken socket is filled on the next history read.
-                last_seq = max(last_seq, _apply(message, applied))
+                last_seq = catch_up(last_seq, applied, int(message.get("seq") or 0))
+        except Exception as error:
+            print(f"З'єднання перервано: {error}")
         finally:
             socket.close()
-        status, ticket_body, _ = call("POST", "/v1/ws-tickets")
-        if status != 201:
-            break
-        ticket = ticket_body["ticket"]
     print("Перегляд завершено")
 
 

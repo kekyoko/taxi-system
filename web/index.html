@@ -51,9 +51,8 @@
     let applied = new Set();
     let socket = null;
     let watching = false;
-    let catchingUp = false;
-    let buffer = [];
     let reconnectTimer = null;
+    let watchGeneration = 0;
 
     async function api(method, path, body, extra = {}) {
       const headers = { 'Content-Type': 'application/json', ...extra };
@@ -70,6 +69,7 @@
         password: document.getElementById('password').value
       });
       if (r.status === 200) {
+        stopWatch();
         sessionStorage.setItem('taxi_token', r.data.token);
         document.getElementById('who').textContent = `Користувач: ${r.data.user.login} (${r.data.user.role})`;
         lastSeq = 0;
@@ -120,68 +120,79 @@
       log(notification);
     }
 
-    // Subscribe first, then read head + history to the captured boundary,
-    // then apply messages that arrived while history was being loaded.
-    async function catchUp() {
-      catchingUp = true;
+    async function connect(generation) {
+      const active = () => watching && generation === watchGeneration && token();
+      const retry = () => {
+        if (active()) reconnectTimer = setTimeout(() => connect(generation), 2000);
+      };
+      if (!active()) return;
+      let ticket;
       try {
-        const headResponse = await api('GET', '/v1/me/notifications/head');
-        if (headResponse.status !== 200) return;
-        const head = Number(headResponse.data.head || 0);
-        let after = lastSeq;
-        const seen = new Set();
-        while (after < head) {
-          const page = await api('GET', `/v1/me/notifications?after=${after}&limit=50`);
-          if (page.status !== 200) break;
-          const rows = page.data.items || [];
-          for (const item of rows) {
-            apply(item);
-            after = Math.max(after, Number(item.seq || 0));
-          }
-          const next = page.data.next_cursor;
-          if (!rows.length || !next || seen.has(String(next))) break;
-          seen.add(String(next));
-        }
-      } finally {
-        catchingUp = false;
-        const pending = buffer;
-        buffer = [];
-        pending.forEach(apply);
+        ticket = await api('POST', '/v1/ws-tickets');
+      } catch {
+        retry();
+        return;
       }
-    }
-
-    async function connect() {
-      if (!watching || !token()) return;
-      const ticket = await api('POST', '/v1/ws-tickets');
-      if (ticket.status !== 201) return;
+      if (!active()) return;
+      if (ticket.status !== 201) {
+        if (ticket.status !== 401 && ticket.status !== 403) retry();
+        return;
+      }
       const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
       const ws = new WebSocket(`${protocol}://${location.host}/v1/ws?ticket=${ticket.data.ticket}`);
       socket = ws;
-      ws.onopen = () => catchUp();  // subscription is live before the head is read
-      ws.onmessage = (event) => {
+      let pendingHead = 0;
+      let refreshHead = false;
+      let catchingUp = false;
+      // Buffer the largest received position while reading history. A WS
+      // message is a hint; only the ordered history advances the cursor.
+      ws.onmessage = async (event) => {
         const message = JSON.parse(event.data);
-        if (message.type === 'heartbeat') return;
-        if (catchingUp) buffer.push(message);
-        else apply(message);
+        if (message.type === 'connected' || message.type === 'heartbeat') refreshHead = true;
+        pendingHead = Math.max(pendingHead, Number(message.seq || 0));
+        if (catchingUp) return;
+        catchingUp = true;
+        try {
+          while (active() && socket === ws && (refreshHead || lastSeq < pendingHead)) {
+            if (refreshHead) {
+              refreshHead = false;
+              const response = await api('GET', '/v1/me/notifications/head');
+              if (response.status !== 200) break;
+              pendingHead = Math.max(pendingHead, Number(response.data.head || 0));
+            }
+            const head = pendingHead;
+            while (active() && socket === ws && lastSeq < head) {
+              const page = await api('GET', `/v1/me/notifications?after=${lastSeq}&limit=50`);
+              if (!active() || socket !== ws || page.status !== 200) return;
+              const rows = (page.data.items || []).filter(item => item.seq <= head);
+              if (!rows.length) return;
+              rows.forEach(apply);
+            }
+          }
+        } catch {
+          // The next heartbeat or reconnect retries from the last applied row.
+        } finally {
+          catchingUp = false;
+        }
       };
       ws.onclose = (event) => {
         log({ closed: event.code });
         if (socket === ws) socket = null;
         // A new ticket is issued on every reconnect; history fills any gap.
-        if (watching && token() && event.code !== 1008) {
-          reconnectTimer = setTimeout(connect, 2000);
-        }
+        if (event.code !== 1008) retry();
       };
     }
 
     function watch() {
       if (!token()) { log({ error: 'Увійдіть спочатку' }); return; }
+      if (watching) return;
       watching = true;
-      connect();
+      connect(++watchGeneration);
     }
 
     function stopWatch() {
       watching = false;
+      watchGeneration++;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (socket) socket.close(1000, 'Client closed');
       socket = null;

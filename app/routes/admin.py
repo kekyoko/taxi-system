@@ -49,6 +49,14 @@ def driver_online(driver_id: str, user=Depends(staff_user)):
         ).fetchone()
         if row is None:
             raise Problem(404, "Not Found", "Driver not found", code="driver_not_found")
+        active = conn.execute(
+            "SELECT 1 FROM rides WHERE driver_id=%s AND status IN ('assigned', 'riding') LIMIT 1",
+            (driver_id,),
+        ).fetchone()
+        if row["status"] == "busy" or active:
+            raise Problem(409, "Conflict", "Active driver cannot be returned to the line", code="driver_busy")
+        if row["status"] == "online":
+            return {"id": driver_id, "status": "online", "version": row["version"]}
         conn.execute(
             "UPDATE drivers SET status='online', version=version+1 WHERE id=%s", (driver_id,)
         )

@@ -181,9 +181,19 @@ async def websocket_endpoint(websocket: WebSocket, ticket: str = ""):
     connection = Connection(socket=websocket, token_hash=row["token_hash"])
     user_id = row["user_id"]
     _add(user_id, connection)
-    await _send(connection, {"type": "connected", "user_id": user_id})
     beat = asyncio.create_task(heartbeat(connection))
     try:
+        # Logout may commit after ticket consumption but before this socket is
+        # registered. Recheck after registration so logout cannot miss it.
+        with transaction() as conn:
+            active = conn.execute(
+                "SELECT 1 FROM sessions WHERE token_hash=%s AND expires_at > now()",
+                (connection.token_hash,),
+            ).fetchone()
+        if active is None:
+            await _close(connection, 1008, "Session ended")
+            return
+        await _send(connection, {"type": "connected", "user_id": user_id, "gateway": GROUP})
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:

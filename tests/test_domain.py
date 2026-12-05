@@ -43,6 +43,17 @@ def test_night_boundaries_are_half_open():
     assert not night_overlap(end_next, end_next + timedelta(minutes=1))
 
 
+def test_night_tariff_across_kyiv_clock_change():
+    # Local 03:30 occurs twice when clocks go back from UTC+3 to UTC+2.
+    start = datetime.fromisoformat("2026-10-25T03:30:00+03:00")
+    end = datetime.fromisoformat("2026-10-25T03:30:00+02:00")
+    minutes = int((end - start).total_seconds() / 60)
+    assert minutes == 60
+    assert night_overlap(start, end)
+    assert fare_minor(distance_km=Decimal("0"), duration_min=minutes, tariff="standard",
+                      started_at=start, finished_at=end) == 9600
+
+
 def test_cursor_roundtrip_and_tamper_detection():
     stamp = datetime(2026, 11, 26, 10, 0, tzinfo=timezone.utc)
     cursor = encode_cursor(stamp, "ride-1")
