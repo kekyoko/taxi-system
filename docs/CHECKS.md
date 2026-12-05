@@ -22,7 +22,7 @@
 
 ```bash
 python -m pip install -r requirements.txt
-python scripts/check.py          # 33 перевірки через nginx
+python scripts/check.py          # базові наскрізні перевірки через nginx
 python -m pytest tests -q        # автоматичні тести сумісності
-python scripts/replay.py         # збережені запити клієнта v1
+python scripts/rolling.py        # сумісність v1, поступове оновлення й відновлення WS
 ```

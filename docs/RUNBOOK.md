@@ -69,7 +69,7 @@ docker compose down -v
 2. `python -m pytest tests -q`
 3. `python -m openapi_spec_validator openapi.yaml`
 4. `python scripts/check.py`
-5. `python scripts/replay.py`
+5. `python scripts/replay.py --with-event`
 6. `python scripts/provider_down.py`
 7. `python scripts/rolling.py`
 
