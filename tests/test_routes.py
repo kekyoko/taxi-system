@@ -1,5 +1,6 @@
 import asyncio
 import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -54,9 +55,52 @@ def test_provider_result_classes(monkeypatch, status_code, expected):
         worker, "settings", SimpleNamespace(sim_url="http://sim", worker_retries=0)
     )
     monkeypatch.setattr(worker.httpx, "post", lambda *a, **kw: FakeResponse(status_code))
-    monkeypatch.setattr(worker.time, "sleep", lambda _: None)
     state, _ = worker._call_provider("op-1", 100, "UAH")
     assert state == expected
+
+
+def test_transient_simulator_503_can_recover_with_same_key(monkeypatch):
+    import simulator.main as simulator
+
+    effects = {}
+
+    def execute(query, params):
+        key = params[0]
+        if "INSERT" in query:
+            effects.setdefault(key, {"status": params[1], "response": params[2].obj})
+        return SimpleNamespace(fetchone=lambda: effects.get(key))
+
+    database = SimpleNamespace(execute=execute)
+    monkeypatch.setattr(simulator, "connection", lambda: nullcontext(database))
+    monkeypatch.setattr(simulator, "transaction", lambda: nullcontext(database))
+    monkeypatch.setattr(simulator, "UNAVAILABLE_UNTIL", 0)
+    monkeypatch.setattr(simulator, "FAIL_RATE", 0.5)
+    monkeypatch.setattr(simulator, "DECLINE_RATE", 0)
+    monkeypatch.setattr(simulator.time, "sleep", lambda _: None)
+    rolls = iter([0.1, 0.9])
+    monkeypatch.setattr(simulator.TRANSIENT_RANDOM, "random", lambda: next(rolls))
+    charge = simulator.Charge(key="one-operation", amount_minor=2500)
+
+    assert simulator.charge(charge).status_code == 503
+    assert not effects
+    completed = simulator.charge(charge)
+    replay = simulator.charge(charge)
+    assert completed.status_code == replay.status_code == 200
+    assert completed.body == replay.body
+    assert len(effects) == 1
+
+
+def test_active_driver_cannot_be_put_online(monkeypatch):
+    from app.errors import Problem
+    from app.routes import admin
+
+    rows = iter([{"status": "busy", "version": 2}, {"exists": 1}])
+    database = SimpleNamespace(execute=lambda *_: SimpleNamespace(fetchone=lambda: next(rows)))
+    monkeypatch.setattr(admin, "transaction", lambda: nullcontext(database))
+    with pytest.raises(Problem) as error:
+        admin.driver_online("d-1", user={"role": "staff"})
+    assert error.value.status == 409
+    assert error.value.code == "driver_busy"
 
 
 def test_xautoclaim_reclaims_messages_for_both_redis_py_shapes():
