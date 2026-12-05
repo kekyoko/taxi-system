@@ -120,6 +120,8 @@ outbox `payment.requested` → publisher → worker → `POST /sim/charge` з `k
 | `checks.yaml`, `docs/CHECKS.md` | метадані й інструкції для зовнішньої перевірки |
 | `docs/compat-table.md`, `docs/client-v1.json`, `docs/ENVIRONMENT.md` | сумісність версій, збережені запити, середовище |
 | `docs/RESULTS.md` | короткий знімок результатів останньої перевірки |
+| `docs/ARCHITECTURE.md` | компоненти, потоки даних і межі гарантій |
+| `docs/RUNBOOK.md` | запуск, діагностика й типові проблеми |
 | `nginx/nginx.conf` | least_conn, проксі WebSocket і симулятора |
 | `openapi.yaml` | контракт OpenAPI 3.1 з прикладами та `x-course` |
 | `docker-compose.yml`, `Dockerfile`, `.env.example` | запуск усієї системи однією командою |
