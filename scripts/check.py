@@ -48,8 +48,8 @@ def login(login: str) -> str:
 def free_drivers(staff_token: str) -> None:
     drivers = request("GET", "/v1/drivers", staff_token).json().get("items", [])
     for driver in drivers:
-        if driver["district"] == "central" and driver["status"] != "online":
-            request("POST", f"/v1/drivers/{driver['id']}/online", staff_token)
+        if driver["district"] == "central" and driver["status"] == "offline":
+            request("POST", f"/v1/drivers/{driver['id']}/online", staff_token).raise_for_status()
 
 
 def new_ride(token: str, key: str | None = None, body: dict | None = None):
@@ -66,7 +66,14 @@ def main() -> int:
     passenger = login("passenger1")
     other = login("passenger2")
     dispatcher = login("dispatcher")
-    check("login via both app instances", bool(passenger and other and dispatcher))
+    servers = set()
+    for _ in range(12):
+        response = request("POST", "/v1/auth/login", json={"login": "passenger1", "password": "pass123"})
+        if response.status_code == 200 and response.json().get("token"):
+            servers.add(response.headers.get("X-Instance"))
+        if {"app-a", "app-b"} <= servers:
+            break
+    check("login via both app instances", {"app-a", "app-b"} <= servers)
 
     response = request("GET", "/v1/me", headers={"X-User-Id": "u-passenger-1"})
     check("X-User-Id no longer accepted", response.status_code == 401, str(response.status_code))
@@ -116,15 +123,27 @@ def main() -> int:
     keys = [str(uuid.uuid4()) for _ in range(20)]
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=20) as pool:
-        codes = list(pool.map(
+        orders = list(pool.map(
             lambda i: request("POST", "/v1/rides", passenger,
                               json={"district": "central", "pickup": f"точка {i}"},
-                              headers={"Idempotency-Key": keys[i]}).status_code,
+                              headers={"Idempotency-Key": keys[i]}),
             range(20),
         ))
-    check("invariant: 20 concurrent orders, 5 drivers",
-          codes.count(201) <= 5 and codes.count(409) >= 15,
-          f"201={codes.count(201)}, 409={codes.count(409)}")
+    codes = [order.status_code for order in orders]
+    created = [order.json() for order in orders if order.status_code == 201]
+    driver_ids = {ride["driver_id"] for ride in created}
+    instances = {order.headers.get("X-Instance") for order in orders}
+    busy = {driver["id"] for driver in request("GET", "/v1/drivers", dispatcher).json()["items"]
+            if driver["district"] == "central" and driver["status"] == "busy"}
+    check("invariant: 20 concurrent orders, 5 distinct busy drivers across both apps",
+          codes.count(201) == 5 and codes.count(409) == 15
+          and driver_ids == busy and len(driver_ids) == 5 and {"app-a", "app-b"} <= instances,
+          f"201={codes.count(201)}, 409={codes.count(409)}, drivers={sorted(driver_ids)}")
+    if created:
+        check("busy driver cannot be put back on the line",
+              request("POST", f"/v1/drivers/{created[0]['driver_id']}/online", dispatcher).status_code == 409)
+    for ride in created:
+        request("POST", f"/v1/rides/{ride['id']}/cancel", passenger).raise_for_status()
 
     # Tariff flag and backward compatibility.
     request("POST", "/v1/admin/features/tariffs_v2", dispatcher, json={"enabled": True})
@@ -142,12 +161,16 @@ def main() -> int:
         if tariff_ride.status_code == 201:
             break
     check("tariffs v2 enabled by flag on canary instance",
-          201 in tariff_statuses, str(tariff_statuses))
+           201 in tariff_statuses, str(tariff_statuses))
+    if tariff_ride.status_code == 201:
+        request("POST", f"/v1/rides/{tariff_ride.json()['id']}/cancel", passenger).raise_for_status()
     free_drivers(dispatcher)
     old_client = request("POST", "/v1/rides", passenger,
                          json={"district": "central", "pickup": "без тарифу"},
                          headers={"Idempotency-Key": str(uuid.uuid4())})
     check("old client without tariff still works", old_client.status_code == 201)
+    if old_client.status_code == 201:
+        request("POST", f"/v1/rides/{old_client.json()['id']}/cancel", passenger).raise_for_status()
     request("POST", "/v1/admin/features/tariffs_v2", dispatcher, json={"enabled": False})
     free_drivers(dispatcher)
     disabled = new_ride(passenger, body={"tariff": "comfort"})
@@ -175,8 +198,9 @@ def main() -> int:
     check("operation status is owner-only",
           request("GET", f"/v1/operations/{operation_id}", other).status_code == 404)
     effects = request("GET", "/sim/effects").json()
-    check("one external effect per provider key",
-          effects.get("by_key", {}).get(operation_id) is not None)
+    provider_state = effects.get("by_key", {}).get(operation_id)
+    check("provider and operation agree on successful effect or decline",
+          (final.get("status"), provider_state) in {("succeeded", "succeeded"), ("failed", "declined")})
 
     feed = request("GET", "/v1/me/notifications?limit=50", passenger)
     head = request("GET", "/v1/me/notifications/head", passenger)
@@ -201,9 +225,11 @@ def main() -> int:
             created = new_ride(passenger)
             message = json.loads(socket.recv())
             check("WS notification carries seq",
-                  created.status_code == 201 and int(message.get("seq") or 0) > 0,
-                  str(message)[:120])
+                   created.status_code == 201 and int(message.get("seq") or 0) > 0,
+                   str(message)[:120])
             socket.close()
+            if created.status_code == 201:
+                request("POST", f"/v1/rides/{created.json()['id']}/cancel", passenger).raise_for_status()
         except Exception as error:  # noqa: BLE001 - verification reports the handshake failure
             check("WebSocket upgrade with ticket and Origin", False, str(error))
             check("WS notification carries seq", False, str(error))
