@@ -22,12 +22,13 @@ from app.db import connection, transaction  # noqa: E402
 
 app = FastAPI(title="C14 payment gateway simulator", version="1.0.0")
 
-MIN_DELAY_MS = int(os.environ.get("SIM_MIN_DELAY_MS", "200"))
-MAX_DELAY_MS = int(os.environ.get("SIM_MAX_DELAY_MS", "800"))
+MIN_DELAY_MS = int(os.environ.get("SIM_MIN_DELAY_MS", "2000"))
+MAX_DELAY_MS = int(os.environ.get("SIM_MAX_DELAY_MS", "8000"))
 FAIL_RATE = float(os.environ.get("SIM_FAIL_RATE", "0.10"))
 DECLINE_RATE = float(os.environ.get("SIM_DECLINE_RATE", "0.10"))
 SEED = os.environ.get("SIM_SEED", "taxi-seed")
-UNAVAILABLE_UNTIL = 0.0  # controlled "provider is down for N seconds" mode
+TRANSIENT_RANDOM = random.Random(f"{SEED}:transient")
+UNAVAILABLE_UNTIL = time.monotonic() + int(os.environ.get("SIM_UNAVAILABLE_SECONDS", "0"))
 
 
 class Charge(BaseModel):
@@ -55,7 +56,10 @@ def charge(body: Charge):
         ).fetchone()
     if saved:
         status_code = 200 if saved["status"] == "succeeded" else 422
-        return JSONResponse(status_code=status_code, content=saved["response"])
+        return JSONResponse(
+            status_code=status_code, content=saved["response"],
+            media_type="application/json" if status_code == 200 else "application/problem+json",
+        )
 
     if time.monotonic() < UNAVAILABLE_UNTIL:
         # 503 is never remembered for a key: a later retry can succeed.
@@ -67,14 +71,14 @@ def charge(body: Charge):
                 "detail": "Payment gateway temporarily unavailable",
             },
             headers={"Retry-After": "2"},
+            media_type="application/problem+json",
         )
 
     rng = _rng(body.key)
     delay = rng.uniform(MIN_DELAY_MS, MAX_DELAY_MS) / 1000
     time.sleep(delay)
-    roll = rng.random()
-    if roll < FAIL_RATE:
-        # 503 is not remembered: a retry with the same key may succeed.
+    if TRANSIENT_RANDOM.random() < FAIL_RATE:
+        # Transient failures are sampled per attempt; the business outcome is seeded per key.
         return JSONResponse(
             status_code=503,
             content={
@@ -83,16 +87,17 @@ def charge(body: Charge):
                 "detail": "Payment gateway temporarily unavailable",
             },
             headers={"Retry-After": "2"},
+            media_type="application/problem+json",
         )
-    if roll < FAIL_RATE + DECLINE_RATE:
-        status, status_code = "declined", 422
+    if rng.random() < DECLINE_RATE:
+        status = "declined"
         response = {
             "type": "https://example.edu/taxi/problems/provider_declined",
             "title": "Payment declined", "status": 422,
             "detail": "Card was declined by the provider", "reason": "card_declined",
         }
     else:
-        status, status_code = "succeeded", 200
+        status = "succeeded"
         response = {
             "status": "succeeded",
             "charge_id": hashlib.sha256(body.key.encode()).hexdigest()[:16],
@@ -100,16 +105,33 @@ def charge(body: Charge):
             "currency": body.currency,
         }
     with transaction() as conn:
-        conn.execute(
+        saved = conn.execute(
             """
             INSERT INTO sim.provider_effects(provider_key, status, response)
             VALUES (%s, %s, %s)
             ON CONFLICT (provider_key) DO NOTHING
+            RETURNING status, response
             """,
             (body.key, status, Jsonb(response)),
-        )
-    return JSONResponse(status_code=status_code, content=response)
+        ).fetchone()
+        if saved is None:
+            saved = conn.execute(
+                "SELECT status, response FROM sim.provider_effects WHERE provider_key=%s",
+                (body.key,),
+            ).fetchone()
+    succeeded = saved["status"] == "succeeded"
+    return JSONResponse(
+        status_code=200 if succeeded else 422, content=saved["response"],
+        media_type="application/json" if succeeded else "application/problem+json",
+    )
 
+
+@app.get("/position/{ride_id}")
+def position(ride_id: str, tick: int, lat: float, lon: float):
+    """Generate a repeatable sample without a map or real vehicle data."""
+    offset = _rng(f"position:{ride_id}:{tick}")
+    return {"lat": round(lat + offset.uniform(-0.002, 0.002), 6),
+            "lon": round(lon + offset.uniform(-0.002, 0.002), 6)}
 
 @app.get("/effects")
 def effects(key: str | None = None):

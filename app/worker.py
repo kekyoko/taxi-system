@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-import time
+import signal
+import threading
 import uuid
 from typing import Any
 
@@ -16,6 +17,7 @@ from .db import connection, insert_notification, transaction
 from .faults import inject_fault
 
 GROUP = "taxi-worker"
+stopping = threading.Event()
 
 
 class ProviderUnavailable(RuntimeError):
@@ -38,6 +40,8 @@ def _call_provider(provider_key: str, amount_minor: int, currency: str) -> tuple
     url = f"{settings.sim_url}/charge"
     payload = {"key": provider_key, "amount_minor": amount_minor, "currency": currency}
     for attempt in range(settings.worker_retries + 1):
+        if stopping.is_set():
+            break
         try:
             response = httpx.post(url, json=payload, timeout=15.0)
         except httpx.HTTPError as error:
@@ -54,7 +58,8 @@ def _call_provider(provider_key: str, amount_minor: int, currency: str) -> tuple
                 }
             print(json.dumps({"event": "provider.unavailable", "status": 503}), flush=True)
         if attempt < settings.worker_retries:
-            time.sleep(2**attempt)
+            if stopping.wait(2**attempt):
+                break
     return "unavailable", {"reason": "provider_unavailable"}
 
 
@@ -112,20 +117,27 @@ def handle(fields: dict[str, str]) -> None:
         int(request.get("amount_minor", payload.get("amount_minor", 0))),
         str(request.get("currency", "UAH")),
     )
-    inject_fault("after_external_before_commit")
-
     if status == "unavailable":
         # No local commit and no ACK: XAUTOCLAIM reclaims it and the simulator
         # is called again with the same operation key (503 is not remembered).
         raise ProviderUnavailable(provider_result.get("reason", "provider_unavailable"))
 
+    inject_fault("after_external_before_commit")
     with transaction() as conn:
-        if _already_processed_in(conn, event_id):
+        current = conn.execute(
+            "SELECT status FROM operations WHERE id=%s FOR UPDATE", (operation_id,)
+        ).fetchone()
+        if current is None or current["status"] in ("succeeded", "failed"):
             return
-        conn.execute(
-            "INSERT INTO processed_messages(handler, event_id) VALUES ('worker', %s) ON CONFLICT DO NOTHING",
+        recorded = conn.execute(
+            """
+            INSERT INTO processed_messages(handler, event_id) VALUES ('worker', %s)
+            ON CONFLICT DO NOTHING RETURNING event_id
+            """,
             (event_id,),
-        )
+        ).fetchone()
+        if recorded is None:
+            return
         if status == "succeeded":
             conn.execute(
                 """
@@ -169,26 +181,27 @@ def handle(fields: dict[str, str]) -> None:
         )
 
 
-def _already_processed_in(conn, event_id: str) -> bool:
-    return (
-        conn.execute(
-            "SELECT 1 FROM processed_messages WHERE handler='worker' AND event_id=%s",
-            (event_id,),
-        ).fetchone()
-        is not None
-    )
-
-
 def main() -> None:
+    def stop(*_):
+        stopping.set()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
     ensure_group(DOMAIN_STREAM, GROUP)
-    broker = client()
+    with client() as broker:
+        consume(broker)
+
+
+def consume(broker) -> None:
     consumer = f"{settings.instance}-{uuid.uuid4().hex[:8]}"
     print(json.dumps({"event": "worker.start", "group": GROUP, "consumer": consumer}), flush=True)
-    while True:
+    while not stopping.is_set():
         try:
             messages = broker.xreadgroup(
                 GROUP, consumer, {DOMAIN_STREAM: ">"}, count=10, block=2000
             )
+            if stopping.is_set():
+                break
             # Messages left pending by a crashed consumer are reclaimed, not lost.
             reclaimed = broker.xautoclaim(
                 DOMAIN_STREAM, GROUP, consumer, min_idle_time=10_000,
@@ -200,6 +213,8 @@ def main() -> None:
                 items_by_source.append(claimed)
             for items in items_by_source:
                 for message_id, fields in items:
+                    if stopping.is_set():
+                        return
                     try:
                         handle(fields)
                         broker.xack(DOMAIN_STREAM, GROUP, message_id)
@@ -210,7 +225,7 @@ def main() -> None:
                         )
         except Exception as error:  # noqa: BLE001
             print(json.dumps({"event": "worker.loop_error", "error": str(error)}), flush=True)
-            time.sleep(1)
+            stopping.wait(1)
 
 
 if __name__ == "__main__":
