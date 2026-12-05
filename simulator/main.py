@@ -22,8 +22,8 @@ from app.db import connection, transaction  # noqa: E402
 
 app = FastAPI(title="C14 payment gateway simulator", version="1.0.0")
 
-MIN_DELAY_MS = int(os.environ.get("SIM_MIN_DELAY_MS", "200"))
-MAX_DELAY_MS = int(os.environ.get("SIM_MAX_DELAY_MS", "800"))
+MIN_DELAY_MS = int(os.environ.get("SIM_MIN_DELAY_MS", "2000"))
+MAX_DELAY_MS = int(os.environ.get("SIM_MAX_DELAY_MS", "8000"))
 FAIL_RATE = float(os.environ.get("SIM_FAIL_RATE", "0.10"))
 DECLINE_RATE = float(os.environ.get("SIM_DECLINE_RATE", "0.10"))
 SEED = os.environ.get("SIM_SEED", "taxi-seed")

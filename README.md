@@ -175,11 +175,11 @@ python -m http.server 8081 --directory web
 ```
 
 Типові параметри `.env`: `FAULTS=0`, `FEATURE_TARIFFS_V2=0`, `ACCEPT_DEADLINE_MINUTES=2`,
-`SIM_MIN_DELAY_MS=200`, `SIM_MAX_DELAY_MS=800`, `SIM_FAIL_RATE=0.10`,
+`SIM_MIN_DELAY_MS=2000`, `SIM_MAX_DELAY_MS=8000`, `SIM_FAIL_RATE=0.10`,
 `SIM_DECLINE_RATE=0.10`, `SIM_SEED=taxi-seed`, `SIM_UNAVAILABLE_SECONDS=0`, `CLIENT_ORIGIN=http://localhost:8080`,
-`EXTRA_CLIENT_ORIGIN=http://localhost:8081`. Для «виробничої» затримки симулятора
-встановіть `SIM_MIN_DELAY_MS=2000`, `SIM_MAX_DELAY_MS=8000`. Для досліду успішної
-оплати після керованого `503` використайте `SIM_DECLINE_RATE=0` на демостенді.
+`EXTRA_CLIENT_ORIGIN=http://localhost:8081`. Для короткого тестового прогону можна
+зменшити затримку до 200–800 мс. Для досліду успішної оплати після керованого `503`
+використайте `SIM_DECLINE_RATE=0` на демостенді.
 
 ## 6. Лабораторні роботи
 
