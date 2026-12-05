@@ -75,6 +75,8 @@ def insert_notification(
     payload: dict,
 ) -> None:
     """History row and WebSocket outbox row are written in the same transaction."""
+    # A later position for this user must never commit before an earlier one.
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 1))", (user_id,))
     row = conn.execute(
         """
         INSERT INTO notifications (id, user_id, event_type, payload)
