@@ -346,6 +346,8 @@ paths:
       responses:
         '200': {description: Driver online}
         '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
   /v1/admin/features:
     get:
       tags: [staff]
@@ -441,7 +443,7 @@ paths:
         - {name: ticket, in: query, required: true, schema: {type: string}}
       responses:
         '101': {description: Switching Protocols}
-        '400': {description: Invalid ticket or Origin; gateway closes the socket with code 1008}
+        '403': {description: Handshake denied before acceptance for an invalid ticket or Origin}
   /sim/charge:
     post:
       tags: [simulator]
@@ -474,6 +476,18 @@ paths:
       summary: Effects by provider key (one effect per key)
       responses:
         '200': {description: Recorded effects}
+  /sim/position/{ride_id}:
+    get:
+      tags: [simulator]
+      operationId: simPosition
+      summary: Sample simulated coordinates for a ride and time slot
+      parameters:
+        - {name: ride_id, in: path, required: true, schema: {type: string}}
+        - {name: tick, in: query, required: true, schema: {type: integer}}
+        - {name: lat, in: query, required: true, schema: {type: number}}
+        - {name: lon, in: query, required: true, schema: {type: number}}
+      responses:
+        '200': {description: Simulated latitude and longitude}
 
 components:
   securitySchemes:
