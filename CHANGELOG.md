@@ -32,3 +32,10 @@
 
 - Міграція тарифів, прапорець `tariffs_v2`, canary на `app-a`.
 - Replay збережених запитів старого клієнта, rolling-дослід під навантаженням.
+
+## Документація
+
+- `docs/RESULTS.md`, `docs/TESTING.md` — результати й матриця перевірок.
+- `docs/ARCHITECTURE.md`, `docs/EVENTS.md` — компоненти, потоки подій і гарантії.
+- `docs/RUNBOOK.md`, `docs/SECURITY.md` — експлуатація й правила доступу.
+- `docs/README.md` — покажчик усієї документації.
