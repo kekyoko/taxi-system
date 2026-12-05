@@ -22,6 +22,8 @@ services:
     # Streams must survive a broker restart: the outbox is only released after
     # XADD, so losing the stream would lose an already-published domain event.
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redisdata:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -48,11 +50,12 @@ services:
       ACCEPT_DEADLINE_MINUTES: ${ACCEPT_DEADLINE_MINUTES:-2}
       POLL_INTERVAL_MS: ${POLL_INTERVAL_MS:-200}
       WORKER_RETRIES: ${WORKER_RETRIES:-3}
-      SIM_MIN_DELAY_MS: ${SIM_MIN_DELAY_MS:-200}
-      SIM_MAX_DELAY_MS: ${SIM_MAX_DELAY_MS:-800}
+      SIM_MIN_DELAY_MS: ${SIM_MIN_DELAY_MS:-2000}
+      SIM_MAX_DELAY_MS: ${SIM_MAX_DELAY_MS:-8000}
       SIM_FAIL_RATE: ${SIM_FAIL_RATE:-0.10}
       SIM_DECLINE_RATE: ${SIM_DECLINE_RATE:-0.10}
       SIM_SEED: ${SIM_SEED:-taxi-seed}
+      SIM_UNAVAILABLE_SECONDS: ${SIM_UNAVAILABLE_SECONDS:-0}
       SIM_URL: http://external-sim:8085
     volumes:
       - ./faults:/faults
@@ -74,7 +77,8 @@ services:
 
   app-a:
     build: .
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "15"]
+    stop_grace_period: 20s
     ports:
       - "8001:8000"  # diagnostics only; the client uses nginx :8080
     environment:
@@ -89,7 +93,8 @@ services:
 
   app-b:
     build: .
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "15"]
+    stop_grace_period: 20s
     ports:
       - "8002:8000"  # diagnostics only; the client uses nginx :8080
     environment:
@@ -125,6 +130,7 @@ services:
   worker:
     build: .
     command: ["python", "-m", "app.worker"]
+    stop_grace_period: 25s
     environment:
       <<: *common_env
       INSTANCE: worker
@@ -136,7 +142,8 @@ services:
 
   gateway-a:
     build: .
-    command: ["uvicorn", "gateway.main:app", "--host", "0.0.0.0", "--port", "8086"]
+    command: ["uvicorn", "gateway.main:app", "--host", "0.0.0.0", "--port", "8086", "--ws", "websockets", "--timeout-graceful-shutdown", "10", "--no-access-log"]
+    stop_grace_period: 15s
     ports:
       - "8086:8086"  # diagnostics only; WebSocket clients use nginx :8080
     environment:
@@ -152,7 +159,8 @@ services:
 
   gateway-b:
     build: .
-    command: ["uvicorn", "gateway.main:app", "--host", "0.0.0.0", "--port", "8086"]
+    command: ["uvicorn", "gateway.main:app", "--host", "0.0.0.0", "--port", "8086", "--ws", "websockets", "--timeout-graceful-shutdown", "10", "--no-access-log"]
+    stop_grace_period: 15s
     ports:
       - "8087:8086"  # diagnostics only; WebSocket clients use nginx :8080
     environment:
@@ -167,7 +175,7 @@ services:
         condition: service_completed_successfully
 
   nginx:
-    image: nginx:1.27-alpine
+    image: nginx:1.27.5-alpine
     ports:
       - "8080:80"
     volumes:
@@ -182,3 +190,4 @@ services:
 
 volumes:
   pgdata:
+  redisdata:
