@@ -53,6 +53,10 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/LoginRequest'}
             examples:
+              reader: {value: {login: reader, password: pass123}}
+              reader2: {value: {login: reader2, password: pass123}}
+              staff: {value: {login: staff, password: pass123}}
+              username: {value: {username: reader, password: pass123}}
               passenger: {value: {login: passenger1, password: pass123}}
               dispatcher: {value: {login: dispatcher, password: pass123}}
       responses:
@@ -62,8 +66,10 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/LoginResponse'}
               examples:
-                passenger: {value: {token: opaque-token, token_type: Bearer, expires_at: '2026-11-26T12:00:00Z', user: {id: u-passenger-1, login: passenger1, role: user, district: central}}}
+                reader: {value: {token: opaque-token, access_token: opaque-token, token_type: Bearer, expires_in: 3600, expires_at: '2026-11-26T12:00:00Z', user: {id: u-reader, login: reader, role: user, district: central}}}
+        '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
   /v1/auth/logout:
     post:
       tags: [auth]
@@ -106,20 +112,20 @@ paths:
             examples:
               normal:
                 summary: Звичайне замовлення (5 водіїв у central)
-                value: {district: central, pickup: вул. Хрещатик, 1, distance_km: 2.5, duration_min: 10}
+                value: {district: central, pickup: 'вул. Хрещатик, 1', distance_km: 2.5, duration_min: 10}
               scarce:
-                summary: Гонка за 5 водіїв — 20 запитів дадуть 201×5 і 409×15
-                value: {district: central, pickup: вул. Хрещатик, 1, distance_km: 3, duration_min: 12}
-                x-capacity: 5
+                summary: Окремий район з одним водієм для гонки й повторного скасування
+                value: {district: scarce, pickup: 'вул. Хрещатик, 1', distance_km: 3, duration_min: 12}
+                x-capacity: 1
               missing:
                 summary: Району немає — 404
-                value: {district: no-such-district, pickup: вул. Хрещатик, 1}
+                value: {district: no-such-district, pickup: 'вул. Хрещатик, 1'}
               old_client:
                 summary: Pre-tariff client (defaults to standard)
-                value: {district: central, pickup: вул. Хрещатик, 1}
+                value: {district: central, pickup: 'вул. Хрещатик, 1'}
               tariffs_v2:
                 summary: New client
-                value: {district: central, pickup: вул. Хрещатик, 1, tariff: comfort, distance_km: 7.5, duration_min: 18}
+                value: {district: central, pickup: 'вул. Хрещатик, 1', tariff: comfort, distance_km: 7.5, duration_min: 18}
       responses:
         '201':
           description: Ride created and driver assigned
@@ -130,7 +136,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Ride'}
               examples:
-                created: {value: {id: 7d6f, user_id: u-passenger-1, district: central, pickup: вул. Хрещатик, 1, driver_id: d-1, status: assigned, payment_status: unpaid, fare_minor: 3700, currency: UAH, version: 1, tariff: standard, distance_km: '2.50', created_at: '2026-11-26T10:00:00Z', accept_deadline: '2026-11-26T10:02:00Z'}}
+                created: {value: {id: 7d6f, user_id: u-passenger-1, district: central, pickup: 'вул. Хрещатик, 1', driver_id: d-1, status: assigned, payment_status: unpaid, fare_minor: 3700, currency: UAH, version: 1, tariff: standard, distance_km: '2.50', created_at: '2026-11-26T10:00:00Z', accept_deadline: '2026-11-26T10:02:00Z'}}
         '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
@@ -161,6 +167,8 @@ paths:
                   next_cursor: {type: [string, 'null']}
                   limit: {type: integer}
         '400': {$ref: '#/components/responses/Problem'}
+        '401': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
   /v1/rides/{ride_id}:
     parameters:
       - $ref: '#/components/parameters/RideId'
@@ -178,6 +186,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Ride'}
+        '401': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
     patch:
       tags: [rides]
@@ -195,10 +204,10 @@ paths:
             examples:
               normal:
                 summary: Дозволена зміна адреси
-                value: {pickup: вул. Володимирська, 10}
+                value: {pickup: 'вул. Володимирська, 10'}
               forbidden:
                 summary: Спроба змінити власника/стан/версію — 422
-                value: {pickup: вул. Володимирська, 10, user_id: u-passenger-2, status: finished, version: 99}
+                value: {pickup: 'вул. Володимирська, 10', user_id: u-passenger-2, status: finished, version: 99}
       responses:
         '200':
           description: Updated ride
@@ -207,6 +216,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Ride'}
+        '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '412': {$ref: '#/components/responses/Problem'}
@@ -222,7 +232,15 @@ paths:
       parameters:
         - $ref: '#/components/parameters/RideId'
       responses:
-        '200': {description: Cancelled (replayed flag tells whether it was already cancelled)}
+        '200':
+          description: Cancelled (replayed flag tells whether it was already cancelled)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status, version, replayed]
+                properties: {id: {type: string}, status: {const: cancelled}, version: {type: integer}, replayed: {type: boolean}}
+        '401': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '409': {$ref: '#/components/responses/Problem'}
   /v1/rides/{ride_id}/accept:
@@ -231,12 +249,20 @@ paths:
       operationId: acceptRide
       summary: Dispatcher accepts or reassigns after accept_deadline
       security: [{bearerAuth: []}]
-      x-course: staff-action
       parameters:
         - $ref: '#/components/parameters/RideId'
       responses:
-        '200': {description: Riding or reassigned}
+        '200':
+          description: Riding or reassigned
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status, driver_id, version, reassigned]
+                properties: {id: {type: string}, status: {enum: [riding, assigned]}, driver_id: {type: string}, version: {type: integer}, reassigned: {type: boolean}}
+        '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
         '409': {$ref: '#/components/responses/Problem'}
   /v1/rides/{ride_id}/finish:
     post:
@@ -244,12 +270,13 @@ paths:
       operationId: finishRide
       summary: Dispatcher finishes the ride (night tariff rule)
       security: [{bearerAuth: []}]
-      x-course: staff-action
       parameters:
         - $ref: '#/components/parameters/RideId'
       responses:
         '200': {description: Finished with final fare}
+        '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
         '409': {$ref: '#/components/responses/Problem'}
   /v1/rides/{ride_id}/payments:
     post:
@@ -258,8 +285,9 @@ paths:
       summary: Start async payment, returns 202 + Location + Retry-After
       security: [{bearerAuth: []}]
       x-course: long-operation
+      description: Requires a finished ride. Staff can accept and finish an assigned ride, or reader can use the seeded demo-payable-ride on a fresh stand.
       parameters:
-        - $ref: '#/components/parameters/RideId'
+        - {name: ride_id, in: path, required: true, schema: {type: string}, example: demo-payable-ride}
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
@@ -284,6 +312,7 @@ paths:
               schema: {$ref: '#/components/schemas/Operation'}
         '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
         '409': {$ref: '#/components/responses/Problem'}
         '422': {$ref: '#/components/responses/Problem'}
   /v1/operations/{operation_id}:
@@ -311,9 +340,22 @@ paths:
       operationId: listDrivers
       summary: Staff view of the driver pool
       security: [{bearerAuth: []}]
-      x-course: staff-action
       responses:
-        '200': {description: Drivers}
+        '200':
+          description: Drivers
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, district, status, version]
+                      properties: {id: {type: string}, district: {type: string}, status: {enum: [online, busy, offline]}, version: {type: integer}}
+        '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
   /v1/drivers/{driver_id}/offline:
     post:
@@ -327,9 +369,12 @@ paths:
           in: path
           required: true
           schema: {type: string}
+          example: d-6
       responses:
         '200': {description: Driver offline}
+        '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
         '409': {$ref: '#/components/responses/Problem'}
   /v1/drivers/{driver_id}/online:
     post:
@@ -337,7 +382,6 @@ paths:
       operationId: driverOnline
       summary: Staff returns a driver to the line
       security: [{bearerAuth: []}]
-      x-course: staff-action
       parameters:
         - name: driver_id
           in: path
@@ -345,6 +389,7 @@ paths:
           schema: {type: string}
       responses:
         '200': {description: Driver online}
+        '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '409': {$ref: '#/components/responses/Problem'}
@@ -378,8 +423,11 @@ paths:
               rollback: {value: {enabled: false}}
       responses:
         '200': {description: Updated flag}
+        '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
   /v1/me/notifications:
     get:
       tags: [service]
@@ -403,6 +451,7 @@ paths:
                 page: {value: {items: [{seq: 7, id: n-7, type: driver.assigned, payload: {ride_id: 7d6f}}], next_cursor: null}}
         '400': {$ref: '#/components/responses/Problem'}
         '401': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
   /v1/me/notifications/head:
     get:
       tags: [service]
@@ -469,6 +518,7 @@ paths:
         - {name: seconds, in: query, schema: {type: integer, minimum: 1, maximum: 120, default: 5}}
       responses:
         '200': {description: Mode enabled}
+        '422': {$ref: '#/components/responses/Problem'}
   /sim/effects:
     get:
       tags: [simulator]
@@ -487,7 +537,15 @@ paths:
         - {name: lat, in: query, required: true, schema: {type: number}}
         - {name: lon, in: query, required: true, schema: {type: number}}
       responses:
-        '200': {description: Simulated latitude and longitude}
+        '200':
+          description: Simulated latitude and longitude
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lat, lon]
+                properties: {lat: {type: number}, lon: {type: number}}
+        '422': {$ref: '#/components/responses/Problem'}
 
 components:
   securitySchemes:
@@ -534,8 +592,9 @@ components:
         code: {type: string}
     LoginRequest:
       type: object
-      required: [login, password]
-      properties: {login: {type: string}, password: {type: string, format: password}}
+      required: [password]
+      anyOf: [{required: [login]}, {required: [username]}]
+      properties: {login: {type: string}, username: {type: string}, password: {type: string, format: password}}
     User:
       type: object
       properties:
@@ -545,9 +604,12 @@ components:
         district: {type: string}
     LoginResponse:
       type: object
+      required: [token, access_token, token_type, expires_in, expires_at, user]
       properties:
         token: {type: string}
+        access_token: {type: string, description: The same opaque session token as token}
         token_type: {type: string}
+        expires_in: {type: integer, example: 3600}
         expires_at: {type: string, format: date-time}
         user: {$ref: '#/components/schemas/User'}
     RideCreate:

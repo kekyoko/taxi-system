@@ -16,15 +16,15 @@ class User(dict):
     """Lightweight authenticated principal."""
 
 
-async def current_user(
+def current_user(
     request: Request, authorization: str | None = Header(default=None)
 ) -> User:
     # X-User-Id is deliberately ignored since lab 3.
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise Problem(401, "Unauthorized", "Bearer token is required", code="unauthorized")
-    token = authorization.split(" ", 1)[1].strip()
-    if not token:
-        raise Problem(401, "Unauthorized", "Bearer token is required", code="unauthorized")
+    parts = (authorization or "").split()
+    challenge = {"WWW-Authenticate": "Bearer"}
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        raise Problem(401, "Unauthorized", "Bearer token is required", code="unauthorized", headers=challenge)
+    hashed = token_hash(parts[1])
     with connection() as conn:
         row = conn.execute(
             """
@@ -32,11 +32,11 @@ async def current_user(
             FROM sessions s JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = %s AND s.expires_at > now()
             """,
-            (token_hash(token),),
+            (hashed,),
         ).fetchone()
     if row is None:
-        raise Problem(401, "Unauthorized", "Invalid or expired token", code="unauthorized")
-    request.state.token_hash = token_hash(token)
+        raise Problem(401, "Unauthorized", "Invalid or expired token", code="unauthorized", headers=challenge)
+    request.state.token_hash = hashed
     return User(row)
 
 

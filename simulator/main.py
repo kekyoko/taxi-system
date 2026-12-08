@@ -9,6 +9,7 @@ import random
 import time
 
 from fastapi import FastAPI, Query
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
@@ -19,8 +20,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.db import connection, transaction  # noqa: E402
+from app.errors import validation_handler  # noqa: E402
 
 app = FastAPI(title="C14 payment gateway simulator", version="1.0.0")
+app.add_exception_handler(RequestValidationError, validation_handler)
 
 MIN_DELAY_MS = int(os.environ.get("SIM_MIN_DELAY_MS", "2000"))
 MAX_DELAY_MS = int(os.environ.get("SIM_MAX_DELAY_MS", "8000"))

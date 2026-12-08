@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from ..db import connection, insert_outbox, transaction
 from ..deps import User, current_user
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/v1/auth", tags=["auth"])
 
 
 class LoginRequest(BaseModel):
-    login: str = Field(min_length=1, max_length=64)
+    login: str = Field(min_length=1, max_length=64, validation_alias=AliasChoices("login", "username"))
     password: str = Field(min_length=1, max_length=128)
 
 
@@ -39,7 +39,9 @@ def login(body: LoginRequest):
         )
     return {
         "token": token,
+        "access_token": token,
         "token_type": "Bearer",
+        "expires_in": 3600,
         "expires_at": expires.isoformat(),
         "user": {
             "id": row["id"],

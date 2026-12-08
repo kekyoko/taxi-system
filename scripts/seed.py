@@ -1,4 +1,4 @@
-"""Idempotent demo data: two passengers, one dispatcher, seven drivers."""
+"""Idempotent demo and external API check data."""
 
 from __future__ import annotations
 
@@ -14,6 +14,9 @@ USERS = [
     ("u-passenger-1", "passenger1", "pass123", "user", "central"),
     ("u-passenger-2", "passenger2", "pass123", "user", "central"),
     ("u-dispatcher", "dispatcher", "pass123", "staff", "central"),
+    ("u-reader", "reader", "pass123", "user", "central"),
+    ("u-reader2", "reader2", "pass123", "user", "central"),
+    ("u-staff", "staff", "pass123", "staff", "central"),
 ]
 
 DRIVERS = [
@@ -24,6 +27,7 @@ DRIVERS = [
     ("d-5", "central", 50.4540, 30.5270),
     ("d-6", "north", 50.4600, 30.5300),
     ("d-7", "north", 50.4610, 30.5310),
+    ("d-scarce", "scarce", 50.4480, 30.5200),
 ]
 
 
@@ -47,7 +51,16 @@ def main() -> None:
                 """,
                 (driver_id, district, lat, lon),
             )
-    print("seed ok: 3 users, 7 drivers")
+        for ride_id, status in (("demo-payable-ride", "finished"), ("demo-cancelled-ride", "cancelled")):
+            conn.execute(
+                """
+                INSERT INTO rides (id, user_id, district, pickup, status, fare_minor, created_at)
+                VALUES (%s, 'u-reader', 'central', 'Демонстраційна поїздка', %s, 3700, '2026-01-01T10:00:00Z')
+                ON CONFLICT (id) DO NOTHING
+                """,
+                (ride_id, status),
+            )
+    print(f"seed ok: {len(USERS)} users, {len(DRIVERS)} drivers")
 
 
 if __name__ == "__main__":
