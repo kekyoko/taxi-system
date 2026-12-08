@@ -63,6 +63,23 @@ def new_ride(token: str, key: str | None = None, body: dict | None = None):
 
 def main() -> int:
     check("nginx /health", wait_health())
+    reader_login = request("POST", "/v1/auth/login", json={"username": "reader", "password": "pass123"})
+    reader = reader_login.json().get("access_token", "") if reader_login.ok else ""
+    identity = request("GET", "/v1/me", reader)
+    check("external reader login returns a usable access_token",
+          bool(reader) and reader == reader_login.json().get("token")
+          and identity.status_code == 200 and identity.json().get("role") == "user")
+    if reader:
+        page = request("GET", "/v1/rides?limit=1", reader)
+        cursor = page.json().get("next_cursor")
+        next_page = request("GET", "/v1/rides", reader, params={"limit": 1, "cursor": cursor}) if cursor else None
+        check("reader fixtures paginate without duplicates",
+              page.ok and next_page is not None and next_page.ok
+              and len(page.json()["items"]) == len(next_page.json()["items"]) == 1
+              and page.json()["items"][0]["id"] != next_page.json()["items"][0]["id"])
+        revoked = request("POST", "/v1/auth/logout", reader)
+        check("logout revokes bearer access", revoked.status_code == 204
+              and request("GET", "/v1/me", reader).status_code == 401)
     passenger = login("passenger1")
     other = login("passenger2")
     dispatcher = login("dispatcher")
@@ -86,7 +103,8 @@ def main() -> int:
     check("main operation 201 + Location", first.status_code == 201 and bool(first.headers.get("Location")))
     check("X-Request-ID on response", bool(first.headers.get("X-Request-ID")))
     check("idempotent replay returns saved result",
-          second.status_code == 201 and second.json().get("id") == first.json().get("id"))
+          second.status_code == 201 and second.json() == first.json()
+          and second.headers.get("Location") == first.headers.get("Location"))
     check("same key with another body is 422", changed.status_code == 422, str(changed.status_code))
     ride_id = first.json().get("id", "")
     etag = first.headers.get("ETag", '"1"')

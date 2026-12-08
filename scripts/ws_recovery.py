@@ -6,6 +6,7 @@ import subprocess
 import time
 from contextlib import ExitStack
 from pathlib import Path
+from uuid import uuid4
 
 from websocket import ABNF, create_connection
 
@@ -37,9 +38,10 @@ def connect(stack: ExitStack, token: str):
     return socket, hello["gateway"]
 
 
-def expect(socket, *, ride_id=None, close_code=None):
-    deadline = time.monotonic() + 15
+def expect(socket, *, ride_id=None, close_code=None, types=("driver.assigned",), timeout=15):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        socket.settimeout(max(0.01, deadline - time.monotonic()))
         opcode, data = socket.recv_data()
         if opcode == ABNF.OPCODE_CLOSE:
             actual = int.from_bytes(data[:2], "big")
@@ -48,7 +50,7 @@ def expect(socket, *, ride_id=None, close_code=None):
             raise RuntimeError(f"Unexpected WebSocket close: {actual}, expected {close_code}")
         if opcode == ABNF.OPCODE_TEXT and ride_id is not None:
             message = json.loads(data)
-            if message.get("type") == "driver.assigned" and message.get("payload", {}).get("ride_id") == ride_id:
+            if message.get("type") in types and message.get("payload", {}).get("ride_id") == ride_id:
                 return message
     raise RuntimeError("Expected WebSocket frame not received")
 
@@ -74,8 +76,10 @@ def history(token: str, after: int, before: int) -> list[dict]:
 
 def main() -> int:
     token = login("passenger1")
-    if not token:
-        raise RuntimeError("Could not authenticate demo passenger")
+    staff = login("dispatcher")
+    other = login("reader2")
+    if not all((token, staff, other)):
+        raise RuntimeError("Could not authenticate demo accounts")
     rides = []
 
     def cancel_rides() -> None:
@@ -105,6 +109,27 @@ def main() -> int:
         if sum(row["id"] == event_id and row["seq"] == first_message["seq"] for row in rows) != 1:
             raise RuntimeError("The buffered notification must appear exactly once in history")
 
+        outsider, _ = connect(stack, other)
+        ride = rides[-1]
+        for action in ("accept", "finish"):
+            request("POST", f"/v1/rides/{ride}/{action}", staff).raise_for_status()
+        rides.remove(ride)
+        payment = request(
+            "POST", f"/v1/rides/{ride}/payments", token, json={},
+            headers={"Idempotency-Key": str(uuid4())},
+        )
+        payment.raise_for_status()
+        types = ("payment.succeeded", "payment.failed")
+        paid_first = expect(first, ride_id=ride, types=types, timeout=45)
+        paid_second = expect(second, ride_id=ride, types=types)
+        if paid_first != paid_second:
+            raise RuntimeError("Payment notification did not reach both owner sockets")
+        outsider.settimeout(19)
+        opcode, data = outsider.recv_data()
+        if opcode != ABNF.OPCODE_TEXT or json.loads(data).get("type") != "heartbeat":
+            raise RuntimeError("Unrelated reader must receive a heartbeat and no ride notification")
+        outsider.close()
+
         stopped = False
         try:
             stopped = True
@@ -126,7 +151,8 @@ def main() -> int:
         request("POST", "/v1/auth/logout", token).raise_for_status()
         expect(restored, close_code=1008)
         expect(second, close_code=1008)
-        print(f"PASS: {gateway} + {other_gateway}, 1012 on stop, catch-up via {restored_gateway}, 1008 on logout")
+        print(f"PASS: payment on {gateway} + {other_gateway}, isolated reader, heartbeat, "
+              f"1012 on stop, catch-up via {restored_gateway}, 1008 on logout")
     return 0
 
 

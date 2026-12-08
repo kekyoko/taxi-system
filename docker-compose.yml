@@ -150,7 +150,7 @@ services:
       <<: *common_env
       INSTANCE: gateway-a
       GATEWAY_GROUP: gateway-a
-      HEARTBEAT_S: "20"
+      HEARTBEAT_S: "10"
     volumes:
       - ./faults:/faults
     depends_on:
@@ -167,7 +167,7 @@ services:
       <<: *common_env
       INSTANCE: gateway-b
       GATEWAY_GROUP: gateway-b
-      HEARTBEAT_S: "20"
+      HEARTBEAT_S: "10"
     volumes:
       - ./faults:/faults
     depends_on:

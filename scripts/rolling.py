@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -77,7 +78,13 @@ def observe_drain(url: str, finished: Event) -> bool:
     return False
 
 
-def main() -> int:
+def main(*, replace_only: bool = False) -> int:
+    if replace_only:
+        for instance, url in DIAGNOSTICS.items():
+            compose("up", "-d", "--no-deps", "--no-build", "--force-recreate", instance)
+            wait_ready(url, instance)
+            wait_ready(API, instance)
+        return 0
     if TOTAL <= 0 or WORKERS <= 0:
         raise ValueError("ROLLING_REQUESTS and ROLLING_WORKERS must be positive")
     if replay(with_event=True):
@@ -146,8 +153,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--replace-only", action="store_true", help="let an external checker generate the load")
     try:
-        sys.exit(main())
+        sys.exit(main(replace_only=parser.parse_args().replace_only))
     except requests.RequestException as error:
         print(f"rolling experiment failed: {error}")
         sys.exit(2)

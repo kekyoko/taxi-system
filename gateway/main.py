@@ -21,7 +21,7 @@ from app.config import settings  # noqa: E402
 from app.db import transaction  # noqa: E402
 
 GROUP = os.environ.get("GATEWAY_GROUP", "gateway-a")
-HEARTBEAT_S = int(os.environ.get("HEARTBEAT_S", "20"))
+HEARTBEAT_S = int(os.environ.get("HEARTBEAT_S", "10"))
 ALLOWED_ORIGINS = {settings.client_origin, settings.extra_client_origin}
 
 
