@@ -7,3 +7,9 @@ faults/*
 !faults/.gitkeep
 *.egg-info/
 .venv/
+dpc/faults/*
+!dpc/faults/.gitkeep
+dpc/data/report-result.json
+dpc/data/report-result.tmp
+dpc/data/*.parquet/
+dpc-lab*.log

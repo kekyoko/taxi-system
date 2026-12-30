@@ -1,0 +1,644 @@
+openapi: 3.1.0
+info:
+  title: C14 Taxi DPC
+  version: 0.1.0
+paths:
+  /health:
+    get:
+      summary: Health
+      operationId: health_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /metrics:
+    get:
+      summary: Metrics
+      operationId: metrics_metrics_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /v1/ride-requests:
+    post:
+      summary: Submit
+      operationId: submit_v1_ride_requests_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: idempotency-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 200
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RideRequest'
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '429':
+          description: Queue full; Retry-After
+        '409':
+          description: Key or ride conflict
+        '503':
+          description: Draining
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-course: submit
+  /v1/ride-requests/{id}:
+    get:
+      summary: Get Request
+      operationId: get_request_v1_ride_requests__id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-course: request_status
+  /v1/district-cars/{id}:
+    get:
+      summary: Cars
+      operationId: cars_v1_district_cars__id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      x-course: resource
+  /v1/effects/{ride_id}:
+    get:
+      summary: Effects
+      operationId: effects_v1_effects__ride_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: ride_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Ride Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /internal/effect:
+    post:
+      summary: Effect
+      operationId: effect_internal_effect_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Effect'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /internal/attempt:
+    post:
+      summary: Record Attempt
+      operationId: record_attempt_internal_attempt_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Attempt'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /internal/fault:
+    post:
+      summary: Record Fault
+      operationId: record_fault_internal_fault_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Fault'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /v1/compute:
+    post:
+      summary: Compute
+      operationId: compute_v1_compute_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ComputeRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /v1/histogram:
+    get:
+      summary: Histogram
+      operationId: histogram_v1_histogram_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /v1/reports/main/refresh:
+    post:
+      summary: Refresh
+      operationId: refresh_v1_reports_main_refresh_post
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /v1/reports/main:
+    get:
+      summary: Report
+      operationId: report_v1_reports_main_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /v1/reports/main/reference:
+    get:
+      summary: Report Reference
+      operationId: report_reference_v1_reports_main_reference_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /v1/panel:
+    get:
+      summary: Panel
+      operationId: panel_v1_panel_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: run
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Run
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/panel/batch:
+    get:
+      summary: Panel Reference
+      operationId: panel_reference_v1_panel_batch_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /v1/coordinator:
+    get:
+      summary: Coordinator
+      operationId: coordinator_v1_coordinator_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /internal/register:
+    post:
+      summary: Register
+      operationId: register_internal_register_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Registration'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /v1/coordinator/assign:
+    post:
+      summary: Assign
+      operationId: assign_v1_coordinator_assign_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Assignment'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /v1/history:
+    get:
+      summary: History
+      operationId: history_v1_history_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+components:
+  schemas:
+    Assignment:
+      properties:
+        owner:
+          type: string
+          title: Owner
+        generation:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Generation
+        ride_id:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Ride Id
+        district:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: District
+        pickup:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Pickup
+      type: object
+      required:
+      - owner
+      - generation
+      - ride_id
+      - district
+      - pickup
+      title: Assignment
+    Attempt:
+      properties:
+        ride_id:
+          type: string
+          title: Ride Id
+        worker_pid:
+          type: integer
+          title: Worker Pid
+      type: object
+      required:
+      - ride_id
+      - worker_pid
+      title: Attempt
+    ComputeRequest:
+      properties:
+        a:
+          type: number
+          title: A
+          default: 0
+        b:
+          type: number
+          title: B
+          default: 1
+        n:
+          type: integer
+          maximum: 50000000.0
+          minimum: 1.0
+          title: N
+          default: 100000
+        workers:
+          type: integer
+          maximum: 16.0
+          minimum: 1.0
+          title: Workers
+          default: 1
+        method:
+          type: string
+          enum:
+          - midpoint
+          - trapezoid
+          - simpson
+          title: Method
+          default: midpoint
+        order:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Order
+        v0:
+          type: number
+          title: V0
+          default: 40
+        amplitude:
+          type: number
+          title: Amplitude
+          default: 10
+        omega:
+          type: number
+          title: Omega
+          default: 2
+      additionalProperties: false
+      type: object
+      title: ComputeRequest
+    Effect:
+      properties:
+        ride_id:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Ride Id
+        district:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: District
+        pickup:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Pickup
+        mode:
+          type: string
+          enum:
+          - local
+          - ray
+          title: Mode
+          default: local
+        id:
+          type: string
+          title: Id
+        fare_minor:
+          type: integer
+          minimum: 0.0
+          title: Fare Minor
+        eta_ms:
+          type: integer
+          minimum: 0.0
+          title: Eta Ms
+      additionalProperties: false
+      type: object
+      required:
+      - ride_id
+      - district
+      - pickup
+      - id
+      - fare_minor
+      - eta_ms
+      title: Effect
+    Fault:
+      properties:
+        ride_id:
+          type: string
+          title: Ride Id
+      type: object
+      required:
+      - ride_id
+      title: Fault
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    Registration:
+      properties:
+        owner:
+          type: string
+          title: Owner
+        generation:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Generation
+      type: object
+      required:
+      - owner
+      - generation
+      title: Registration
+    RideRequest:
+      properties:
+        ride_id:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Ride Id
+        district:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: District
+        pickup:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Pickup
+        mode:
+          type: string
+          enum:
+          - local
+          - ray
+          title: Mode
+          default: local
+      additionalProperties: false
+      type: object
+      required:
+      - ride_id
+      - district
+      - pickup
+      title: RideRequest
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+  securitySchemes:
+    HTTPBearer:
+      type: http
+      scheme: bearer
+servers:
+- url: http://localhost:8095
+x-course:
+  topic: C14
+  course: DPC
+  routes:
+    main: POST /v1/ride-requests
+    request_status: GET /v1/ride-requests/{id}
+    resource: GET /v1/district-cars/{id}

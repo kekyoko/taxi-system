@@ -1,0 +1,15 @@
+{"event_id": "gps-0", "car_id": "car-0", "district": "central", "speed_kmh": 20, "event_time": "2026-01-01T00:00:00.000Z"}
+{"event_id": "gps-1", "car_id": "car-1", "district": "north", "speed_kmh": 23, "event_time": "2026-01-01T00:00:10.000Z"}
+{"event_id": "gps-2", "car_id": "car-2", "district": "central", "speed_kmh": 26, "event_time": "2026-01-01T00:00:20.000Z"}
+{"event_id": "gps-3", "car_id": "car-3", "district": "north", "speed_kmh": 29, "event_time": "2026-01-01T00:00:30.000Z"}
+{"event_id": "gps-4", "car_id": "car-0", "district": "central", "speed_kmh": 32, "event_time": "2026-01-01T00:00:40.000Z"}
+{"event_id": "gps-5", "car_id": "car-1", "district": "north", "speed_kmh": 35, "event_time": "2026-01-01T00:00:50.000Z"}
+{"event_id": "gps-6", "car_id": "car-2", "district": "central", "speed_kmh": 38, "event_time": "2026-01-01T00:01:00.000Z"}
+{"event_id": "gps-7", "car_id": "car-3", "district": "north", "speed_kmh": 41, "event_time": "2026-01-01T00:01:10.000Z"}
+{"event_id": "gps-8", "car_id": "car-0", "district": "central", "speed_kmh": 44, "event_time": "2026-01-01T00:01:20.000Z"}
+{"event_id": "gps-9", "car_id": "car-1", "district": "north", "speed_kmh": 47, "event_time": "2026-01-01T00:01:30.000Z"}
+{"event_id": "gps-10", "car_id": "car-2", "district": "central", "speed_kmh": 50, "event_time": "2026-01-01T00:01:40.000Z"}
+{"event_id": "gps-11", "car_id": "car-3", "district": "north", "speed_kmh": 53, "event_time": "2026-01-01T00:01:50.000Z"}
+{"event_id": "watermark-0", "car_id": "control", "district": "__watermark__", "speed_kmh": 0, "event_time": "2026-01-01T00:04:00.000Z"}
+{"event_id": "watermark-1", "car_id": "control", "district": "__watermark__", "speed_kmh": 0, "event_time": "2026-01-01T00:05:00.000Z"}
+{"event_id": "watermark-2", "car_id": "control", "district": "__watermark__", "speed_kmh": 0, "event_time": "2026-01-01T00:06:00.000Z"}
