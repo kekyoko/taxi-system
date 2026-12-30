@@ -1,5 +1,5 @@
 """External checks; run from repo root on Windows/Linux with Python and Docker Compose.
-Each experiment emits actual data, never prerecorded PASS. Defaults to the isolated DPC stack.
+Each experiment emits actual data, never prerecorded PASS. Uses the unified docker-compose.yml project.
 """
 import argparse,os,time,uuid,json,subprocess,statistics,threading,sys,math
 from concurrent.futures import ThreadPoolExecutor
@@ -8,7 +8,7 @@ import requests
 
 ROOT=Path(__file__).resolve().parents[2]
 BASE=os.getenv('DPC_BASE_URL','http://127.0.0.1:8095'); TOKEN=os.getenv('DPC_TOKEN','taxi-dpc-lab-token')
-HEAD={'Authorization':'Bearer '+TOKEN}; DC=['docker','compose','-f','compose.dpc.yaml']
+HEAD={'Authorization':'Bearer '+TOKEN}; DC=['docker','compose']
 
 def dc(*args):return subprocess.run(DC+list(args),cwd=ROOT,check=True,text=True)
 def req(method,path,expected=200,**kwargs):

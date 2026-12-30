@@ -130,17 +130,19 @@ WebSocket-повідомлення дає клієнту межу читання
 | `docs/RUNBOOK.md` | запуск, діагностика й типові проблеми |
 | `nginx/nginx.conf` | least_conn, проксі WebSocket і симулятора |
 | `openapi.yaml` | контракт OpenAPI 3.1 з прикладами та `x-course` |
-| `docker-compose.yml`, `Dockerfile`, `.env.example` | запуск усієї системи однією командою |
+| `docker-compose.yml`, `Dockerfile`, `.env.example` | запуск Web і DPC однією командою |
+| `dpc/`, `openapi.dpc.yaml` | модуль розподілених обчислень: API, Ray, Spark, Kafka, etcd |
 | `tests/` | юніт-тести чистих правил |
 
 ## 5. Збирання й запуск
 
-Вимоги: Docker 24+, Docker Compose v2.24+, ~4 ГБ RAM, вільні порти **8080**
-(nginx — єдина адреса клієнта), **5432** (PostgreSQL), **6379** (Redis); для
-діагностики також **8001/8002** (app-a/app-b), **8085** (симулятор), **8086/8087**
-(шлюзи). Повний опис — [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md).
+Вимоги: Docker 24+, Docker Compose v2.24+, ~4 ГБ RAM лише для Web і 12–16 ГБ RAM
+для повного стенда Web+DPC. Вільні порти **8080** (nginx — єдина адреса клієнта),
+**5432** (PostgreSQL Web), **6379** (Redis); для діагностики також **8001/8002**
+(app-a/app-b), **8085** (симулятор), **8086/8087** (шлюзи). DPC: **8095** (API),
+**8180** (Spark UI), **55432** (окрема БД). Повний опис — [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md).
 
-Одна команда збирання й запуску з кореня репозиторію (файл `.env` необов'язковий):
+Одна команда збирання й запуску Web і DPC з кореня репозиторію (файл `.env` необов'язковий):
 
 ```bash
 docker compose up -d --build
@@ -356,3 +358,9 @@ Redis запускається з `--appendonly yes`: потоки подій п
 | **Стрілець** | Конкуренція й ідемпотентність (`FOR UPDATE SKIP LOCKED`, `idempotency_records`), `If-Match`/ETag, повторне скасування, авторизація/сесії, перевірка власника в SQL, CORS і захист маршрутів персоналу, керована відмова `after_commit_before_response`. |
 | **Лісойван** | Асинхронна операція оплати, Transactional Outbox, publisher і worker (дедуплікація «обробник + подія», XAUTOCLAIM), симулятор платіжного шлюзу з `GET /effects`, відмови `publisher_before_send` та `after_external_before_commit`, опис подій. |
 | **Кузь** | Два WebSocket-шлюзи (квитки, Origin, власні групи, 1008/1012, heartbeat), історія сповіщень і відновлення за курсором, консольний і браузерний клієнти, nginx least_conn, feature flag тарифів v2 і відкат, сценарії `check.py`/`fault.sh`, README. |
+
+---
+
+## Друга дисципліна — Розподілені та паралельні обчислення (DPC)
+
+Модуль C14 лежить у `dpc/`, контракт — `openapi.dpc.yaml`. Web і DPC описані в одному `docker-compose.yml` і стартують командою `docker compose up -d --build`. DPC використовує окрему БД `dpc-postgres`, щоб не змінювати дані Web. Детальні інструкції: [dpc/README.md](dpc/README.md).

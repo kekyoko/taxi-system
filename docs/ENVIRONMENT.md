@@ -2,18 +2,21 @@
 
 ## Основний варіант (Docker Compose)
 
-Вимоги: Docker 24+, Docker Compose v2.24+, близько 4 ГБ RAM. Вільні порти:
+Вимоги: Docker 24+, Docker Compose v2.24+, близько 4 ГБ RAM для Web і 12–16 ГБ RAM для повного стенда Web+DPC. Вільні порти:
 
 | Порт | Сервіс | Призначення |
 |---|---|---|
 | 8080 | nginx | єдина адреса клієнта (`http://localhost:8080`, `/web/`) |
-| 5432 | postgres | база (діагностика) |
+| 5432 | postgres | база Web (діагностика) |
 | 6379 | redis / `broker` | брокер Streams із AOF (діагностика) |
 | 8001, 8002 | app-a, app-b | окремі екземпляри (діагностика, canary) |
 | 8085 | external-sim | симулятор (діагностика) |
 | 8086, 8087 | gateway-a, gateway-b | WebSocket-шлюзи (діагностика) |
+| 8095 | api | DPC API |
+| 8180 | spark-master | Spark UI |
+| 55432 | dpc-postgres | окрема база DPC |
 
-Команда з README: `docker compose up -d --build`. Сервіси `migrate` і `seed` виконуються
+Команда з README: `docker compose up -d --build`. Вона піднімає Web і DPC з одного `docker-compose.yml`. Сервіси `migrate` і `seed` виконуються
 автоматично перед стартом app. pgdata зберігається в іменованому томі `pgdata`. Redis
 запускається з `--appendonly yes --appendfsync everysec`: події Streams переживають
 рестарт брокера, що потрібно для відновлення після керованих відмов (О4.4).

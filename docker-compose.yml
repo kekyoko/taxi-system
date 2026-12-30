@@ -1,5 +1,25 @@
 name: c14-taxi
 
+x-dpc-env: &dpc-env
+  DATABASE_URL: ${DPC_DATABASE_URL:-postgresql://taxi:taxi@dpc-postgres:5432/taxi}
+  DPC_SEED_DRIVERS: ${DPC_SEED_DRIVERS:-1}
+  DPC_TOKEN: ${DPC_TOKEN:-taxi-dpc-lab-token}
+  FAULTS: ${DPC_FAULTS:-off}
+  DATA_DIR: /data
+  WATERMARK_SECONDS: ${WATERMARK_SECONDS:-30}
+  KAFKA_BOOTSTRAP: kafka:9092
+  INTERNAL_API_URL: http://api:8000
+x-dpc-image: &dpc-image
+  build:
+    context: .
+    dockerfile: dpc/Dockerfile
+  image: c14-dpc-python:local
+x-spark-image: &spark-image
+  build:
+    context: .
+    dockerfile: dpc/spark/Dockerfile
+  image: c14-dpc-spark:local
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -188,6 +208,189 @@ services:
       - gateway-b
       - external-sim
 
+  # DPC services share this Compose project. They keep a separate PostgreSQL
+  # so Web seed data and teacher checks on :8080 stay unchanged.
+  dpc-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: taxi
+      POSTGRES_PASSWORD: taxi
+      POSTGRES_DB: taxi
+    ports: ["127.0.0.1:55432:5432"]
+    volumes:
+      - dpc_pgdata:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U taxi -d taxi"]
+      interval: 3s
+      timeout: 2s
+      retries: 30
+
+  ray-head:
+    <<: *dpc-image
+    environment: *dpc-env
+    shm_size: 512mb
+    command: ["ray", "start", "--head", "--port=6379", "--num-cpus=0", "--object-store-memory=100000000", "--include-dashboard=false", "--block"]
+    healthcheck:
+      test: ["CMD-SHELL", "ray status --address=127.0.0.1:6379 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 8s
+      retries: 20
+      start_period: 15s
+
+  ray-worker:
+    <<: *dpc-image
+    environment: *dpc-env
+    shm_size: 512mb
+    volumes: ["./dpc/faults:/faults"]
+    command: ["ray", "start", "--address=ray-head:6379", "--num-cpus=2", "--object-store-memory=100000000", "--block"]
+    depends_on:
+      ray-head: {condition: service_healthy}
+
+  api:
+    <<: *dpc-image
+    shm_size: 512mb
+    environment:
+      <<: *dpc-env
+      RAY_ADDRESS: "ray://ray-head:10001"
+      QUEUE_CAPACITY: ${QUEUE_CAPACITY:-8}
+      WORKERS: ${WORKERS:-4}
+      IN_FLIGHT_LIMIT: ${IN_FLIGHT_LIMIT:-2}
+      SPARK_RUNNER_URL: http://spark-runner:8090
+    command: ["uvicorn", "dpc.api:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+    ports: ["127.0.0.1:8095:8000"]
+    volumes:
+      - ./dpc/data:/data:ro
+    depends_on:
+      dpc-postgres: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health',timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    stop_grace_period: 60s
+
+  spark-master:
+    <<: *spark-image
+    command: ["sh", "-c", "exec $$SPARK_HOME/bin/spark-class org.apache.spark.deploy.master.Master --host spark-master --port 7077 --webui-port 8080"]
+    ports: ["127.0.0.1:8180:8080"]
+    environment:
+      SPARK_LOCAL_HOSTNAME: spark-master
+
+  spark-worker-1:
+    <<: *spark-image
+    command: ["sh", "-c", "exec $$SPARK_HOME/bin/spark-class org.apache.spark.deploy.worker.Worker --host spark-worker-1 --cores 2 --memory 1536m spark://spark-master:7077"]
+    environment:
+      SPARK_LOCAL_HOSTNAME: spark-worker-1
+    volumes: ["./dpc/data:/data", "dpc_checkpoint:/checkpoint"]
+    depends_on: [spark-master]
+
+  spark-worker-2:
+    <<: *spark-image
+    command: ["sh", "-c", "exec $$SPARK_HOME/bin/spark-class org.apache.spark.deploy.worker.Worker --host spark-worker-2 --cores 2 --memory 1536m spark://spark-master:7077"]
+    environment:
+      SPARK_LOCAL_HOSTNAME: spark-worker-2
+    volumes: ["./dpc/data:/data", "dpc_checkpoint:/checkpoint"]
+    depends_on: [spark-master]
+
+  spark-runner:
+    <<: *spark-image
+    environment:
+      <<: *dpc-env
+      DPC_PARQUET: ${DPC_PARQUET:-0}
+      SPARK_LOCAL_HOSTNAME: spark-runner
+    command: ["uvicorn", "dpc.spark.runner:app", "--host", "0.0.0.0", "--port", "8090"]
+    volumes: ["./dpc/data:/data"]
+    depends_on: [spark-master, spark-worker-1, spark-worker-2]
+
+  kafka:
+    image: apache/kafka:3.8.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    volumes: ["dpc_kafka:/var/lib/kafka/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 8s
+      timeout: 6s
+      retries: 30
+      start_period: 15s
+
+  kafka-init:
+    image: apache/kafka:3.8.1
+    entrypoint: ["/opt/kafka/bin/kafka-topics.sh"]
+    command: ["--bootstrap-server", "kafka:9092", "--create", "--if-not-exists", "--topic", "gps", "--partitions", "1", "--replication-factor", "1"]
+    depends_on:
+      kafka: {condition: service_healthy}
+
+  stream:
+    <<: *spark-image
+    environment:
+      <<: *dpc-env
+      SPARK_LOCAL_HOSTNAME: stream
+      GPS_TOPIC: ${GPS_TOPIC:-gps}
+      SPARK_SUBMIT_OPTS: -Divy.cache.dir=/ivy/cache -Divy.home=/ivy
+    command: ["spark-submit", "--master", "spark://spark-master:7077", "--conf", "spark.driver.host=stream", "--conf", "spark.driver.bindAddress=0.0.0.0", "--conf", "spark.executor.memory=512m", "--conf", "spark.executor.cores=1", "--conf", "spark.cores.max=2", "--packages", "org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3", "--conf", "spark.jars.ivy=/ivy", "/project/dpc/spark/stream.py"]
+    volumes: ["dpc_checkpoint:/checkpoint", "dpc_ivy:/ivy"]
+    depends_on:
+      dpc-postgres: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+      spark-master: {condition: service_started}
+      spark-worker-1: {condition: service_started}
+      spark-worker-2: {condition: service_started}
+    stop_grace_period: 30s
+
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.17
+    entrypoint: ["/usr/local/bin/etcd"]
+    command: ["--name=etcd", "--data-dir=/etcd-data", "--listen-client-urls=http://0.0.0.0:2379", "--advertise-client-urls=http://etcd:2379", "--listen-peer-urls=http://0.0.0.0:2380", "--initial-advertise-peer-urls=http://etcd:2380", "--initial-cluster=etcd=http://etcd:2380"]
+    volumes: ["dpc_etcd:/etcd-data"]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/etcdctl", "--endpoints=http://127.0.0.1:2379", "endpoint", "health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  coordinator-a:
+    <<: *dpc-image
+    environment:
+      <<: *dpc-env
+      COORDINATOR_ID: coordinator-a
+      ETCD_URL: http://etcd:2379
+    command: ["python", "-m", "dpc.coordinator"]
+    depends_on:
+      api: {condition: service_healthy}
+      etcd: {condition: service_healthy}
+
+  coordinator-b:
+    <<: *dpc-image
+    environment:
+      <<: *dpc-env
+      COORDINATOR_ID: coordinator-b
+      ETCD_URL: http://etcd:2379
+    command: ["python", "-m", "dpc.coordinator"]
+    depends_on:
+      api: {condition: service_healthy}
+      etcd: {condition: service_healthy}
+
 volumes:
   pgdata:
   redisdata:
+  dpc_pgdata:
+  dpc_kafka:
+  dpc_checkpoint:
+  dpc_etcd:
+  dpc_ivy:

@@ -39,3 +39,9 @@
 - `docs/ARCHITECTURE.md`, `docs/EVENTS.md` — компоненти, потоки подій і гарантії.
 - `docs/RUNBOOK.md`, `docs/SECURITY.md` — експлуатація й правила доступу.
 - `docs/README.md` — покажчик усієї документації.
+
+## DPC
+
+- Модуль `dpc/` і контракт `openapi.dpc.yaml`.
+- Web і DPC запускаються одним `docker-compose.yml` командою `docker compose up -d --build`.
+- База DPC лишається окремою (`dpc-postgres`, порт `55432`), щоб не змінювати дані Web.
